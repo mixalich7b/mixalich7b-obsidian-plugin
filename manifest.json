@@ -1,0 +1,9 @@
+{
+  "id": "mixalich7b-plugin",
+  "name": "mixalich7b-plugin",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Shows note modification times in file explorer and bookmarks, and pins selected notes to the top of the file explorer.",
+  "author": "mixalich7b",
+  "isDesktopOnly": false
+}

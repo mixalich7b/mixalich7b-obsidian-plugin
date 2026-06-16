@@ -1,0 +1,48 @@
+.nav-file-title.mixalich7b-file-title,
+.mixalich7b-bookmark-title {
+  align-items: center;
+  display: flex;
+  gap: var(--size-2-2);
+  min-width: 0;
+}
+
+.nav-file-title.mixalich7b-file-title .tree-item-inner,
+.nav-file-title.mixalich7b-file-title .nav-file-title-content,
+.mixalich7b-bookmark-title .tree-item-inner,
+.mixalich7b-bookmark-title .bookmark-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mixalich7b-modified-time {
+  color: var(--text-muted);
+  flex-shrink: 0;
+  font-size: var(--font-ui-smaller);
+  line-height: 1;
+  margin-left: auto;
+  opacity: 0.85;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.mixalich7b-pin-indicator {
+  align-items: center;
+  color: var(--text-accent);
+  display: inline-flex;
+  flex: 0 0 auto;
+  height: 14px;
+  pointer-events: none;
+  width: 14px;
+}
+
+.mixalich7b-pin-indicator svg {
+  height: 12px;
+  width: 12px;
+}
+
+.nav-file-title.mixalich7b-pinned .tree-item-inner,
+.nav-file-title.mixalich7b-pinned .nav-file-title-content {
+  color: var(--text-normal);
+}

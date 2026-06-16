@@ -1,0 +1,25 @@
+{
+  "name": "mixalich7b-plugin",
+  "version": "0.1.0",
+  "description": "Obsidian plugin that shows note modification times and pins notes to the top of the file explorer.",
+  "main": "main.js",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "npm run typecheck && node esbuild.config.mjs production",
+    "typecheck": "tsc -noEmit",
+    "test": "vitest run"
+  },
+  "keywords": [
+    "obsidian",
+    "obsidian-plugin"
+  ],
+  "author": "mixalich7b",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.14.15",
+    "esbuild": "^0.25.0",
+    "obsidian": "latest",
+    "typescript": "^5.5.4",
+    "vitest": "^3.0.0"
+  }
+}
