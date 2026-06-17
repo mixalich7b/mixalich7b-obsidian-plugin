@@ -1,5 +1,9 @@
 import { App, setIcon, TFile } from "obsidian";
 
+const FILE_TITLE_SELECTOR = ".tree-item-self.nav-file-title[data-path], .nav-file-title[data-path]";
+const LIST_CONTAINER_SELECTOR = ".nav-files-container, .nav-folder-children, .tree-item-children";
+const TREE_ITEM_SELECTOR = ".tree-item.nav-file, .tree-item.nav-folder";
+
 export interface FileExplorerControllerOptions {
   app: App;
   getModifiedLabel(path: string): string | undefined;
@@ -9,6 +13,8 @@ export interface FileExplorerControllerOptions {
 
 export class FileExplorerController {
   private observer: MutationObserver | null = null;
+  private delayedSortAnimationFrame: number | null = null;
+  private delayedSortTimeouts: number[] = [];
 
   constructor(private readonly options: FileExplorerControllerOptions) {}
 
@@ -17,6 +23,7 @@ export class FileExplorerController {
   }
 
   stop(): void {
+    this.cancelDelayedPinnedSort();
     this.disconnectObserver();
   }
 
@@ -26,6 +33,7 @@ export class FileExplorerController {
         this.renderRoot(root);
       }
     });
+    this.scheduleDelayedPinnedSort();
   }
 
   renderPaths(paths: Iterable<string>): void {
@@ -46,7 +54,7 @@ export class FileExplorerController {
 
           this.renderFileTitle(titleEl, file);
 
-          const container = findNearestListContainer(titleEl);
+          const container = findSortableContainer(titleEl);
           if (container) {
             affectedContainers.add(container);
           }
@@ -57,6 +65,7 @@ export class FileExplorerController {
         this.sortPinnedChildren(container);
       }
     });
+    this.scheduleDelayedPinnedSort();
   }
 
   private renderRoot(root: HTMLElement): void {
@@ -120,31 +129,57 @@ export class FileExplorerController {
   }
 
   private sortPinnedInRoot(root: HTMLElement): void {
-    this.sortPinnedChildren(root);
+    const containers = new Set<HTMLElement>();
 
-    for (const container of root.querySelectorAll<HTMLElement>(".nav-folder-children")) {
+    if (isListContainer(root)) {
+      containers.add(root);
+    }
+
+    for (const titleEl of findFileTitleElements(root)) {
+      const container = findSortableContainer(titleEl);
+      if (container) {
+        containers.add(container);
+      }
+    }
+
+    for (const container of containers) {
       this.sortPinnedChildren(container);
     }
   }
 
+  private sortPinnedInAllRoots(): void {
+    this.withPausedObserver(() => {
+      for (const root of this.findRoots()) {
+        this.sortPinnedInRoot(root);
+      }
+    });
+  }
+
   private sortPinnedChildren(container: HTMLElement): void {
     const children = Array.from(container.children).filter((child): child is HTMLElement => child instanceof HTMLElement);
-    const pinnedItems = children.filter((child) => this.isPinnedFileItem(child));
+    let hasPinnedItems = false;
+    let hasFileItems = false;
 
-    if (pinnedItems.length === 0) {
-      return;
+    for (const child of children) {
+      const pinned = this.isPinnedFileItem(child);
+      const isFileItem = findOwnFileTitle(child) !== null;
+
+      child.classList.toggle("mixalich7b-pinned-item", pinned);
+
+      if (pinned) {
+        hasPinnedItems = true;
+      }
+
+      if (isFileItem) {
+        hasFileItems = true;
+      }
     }
 
-    const fragment = document.createDocumentFragment();
-    for (const item of pinnedItems) {
-      fragment.appendChild(item);
-    }
-
-    container.insertBefore(fragment, container.firstChild);
+    container.classList.toggle("mixalich7b-pin-sort-container", hasFileItems && hasPinnedItems);
   }
 
   private isPinnedFileItem(item: HTMLElement): boolean {
-    const titleEl = findDirectFileTitle(item);
+    const titleEl = findOwnFileTitle(item);
     if (!titleEl) {
       return false;
     }
@@ -211,24 +246,96 @@ export class FileExplorerController {
     this.observer?.disconnect();
     this.observer = null;
   }
+
+  private scheduleDelayedPinnedSort(): void {
+    this.cancelDelayedPinnedSort();
+
+    if (typeof requestAnimationFrame !== "undefined") {
+      this.delayedSortAnimationFrame = requestAnimationFrame(() => {
+        this.delayedSortAnimationFrame = null;
+        this.sortPinnedInAllRoots();
+      });
+    }
+
+    for (const delayMs of [50, 250, 1000]) {
+      const timeout = window.setTimeout(() => {
+        this.delayedSortTimeouts = this.delayedSortTimeouts.filter((id) => id !== timeout);
+        this.sortPinnedInAllRoots();
+      }, delayMs);
+
+      this.delayedSortTimeouts.push(timeout);
+    }
+  }
+
+  private cancelDelayedPinnedSort(): void {
+    if (this.delayedSortAnimationFrame !== null && typeof cancelAnimationFrame !== "undefined") {
+      cancelAnimationFrame(this.delayedSortAnimationFrame);
+      this.delayedSortAnimationFrame = null;
+    }
+
+    for (const timeout of this.delayedSortTimeouts) {
+      window.clearTimeout(timeout);
+    }
+
+    this.delayedSortTimeouts = [];
+  }
 }
 
 function findFileTitleElements(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(".tree-item-self.nav-file-title, .nav-file-title[data-path]"));
+  return Array.from(root.querySelectorAll<HTMLElement>(FILE_TITLE_SELECTOR));
 }
 
-function findDirectFileTitle(item: HTMLElement): HTMLElement | null {
-  if (item.classList.contains("nav-file-title")) {
+function findOwnFileTitle(item: HTMLElement): HTMLElement | null {
+  if (item.matches(FILE_TITLE_SELECTOR)) {
     return item;
   }
 
-  return Array.from(item.children).find((child): child is HTMLElement => {
-    return child instanceof HTMLElement && child.classList.contains("nav-file-title");
-  }) ?? null;
+  for (const titleEl of item.querySelectorAll<HTMLElement>(FILE_TITLE_SELECTOR)) {
+    if (findSortableItem(titleEl) === item) {
+      return titleEl;
+    }
+  }
+
+  return null;
 }
 
-function findNearestListContainer(el: HTMLElement): HTMLElement | null {
-  return el.closest<HTMLElement>(".nav-folder-children, .nav-files-container");
+function findSortableContainer(titleEl: HTMLElement): HTMLElement | null {
+  const item = findSortableItem(titleEl);
+  const container = item?.parentElement;
+  return container && isSortableContainer(container) ? container : null;
+}
+
+function findSortableItem(titleEl: HTMLElement): HTMLElement | null {
+  const treeItem = titleEl.closest<HTMLElement>(TREE_ITEM_SELECTOR);
+  if (treeItem) {
+    return treeItem;
+  }
+
+  let current: HTMLElement | null = titleEl;
+  while (current !== null && current.parentElement !== null) {
+    const parent: HTMLElement = current.parentElement;
+    if (isListContainer(parent)) {
+      return current;
+    }
+
+    current = parent;
+  }
+
+  return null;
+}
+
+function isListContainer(el: HTMLElement): boolean {
+  return el.matches(LIST_CONTAINER_SELECTOR);
+}
+
+function isSortableContainer(el: HTMLElement): boolean {
+  if (isListContainer(el)) {
+    return true;
+  }
+
+  return Array.from(el.children).some((child) => {
+    return child instanceof HTMLElement && child.matches(TREE_ITEM_SELECTOR);
+  });
 }
 
 function findTitleInner(titleEl: HTMLElement): HTMLElement | null {

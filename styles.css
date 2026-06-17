@@ -46,3 +46,12 @@
 .nav-file-title.mixalich7b-pinned .nav-file-title-content {
   color: var(--text-normal);
 }
+
+.mixalich7b-pin-sort-container {
+  display: flex;
+  flex-direction: column;
+}
+
+.mixalich7b-pin-sort-container > .mixalich7b-pinned-item {
+  order: -1000;
+}
