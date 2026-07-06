@@ -30,10 +30,11 @@ The plugin is intended to work on macOS and Android. It must not become desktop-
 - `src/render-scheduler.ts` debounces path-specific and full rerenders.
 - `src/pins.ts` contains pure pin storage logic and persisted-data normalization.
 - `src/file-explorer.ts` handles File Explorer DOM integration, modified-time labels, pin indicators, and pinned CSS ordering.
+- `src/file-explorer-sort.ts` contains pure helpers for stable pinned-file prioritization inside Obsidian File Explorer sort results.
 - `src/bookmarks.ts` handles Bookmarks DOM integration and internal bookmark-data lookup.
 - `styles.css` contains all UI styling for modified times and pin indicators.
 - `DOCUMENTATION.md` is the user/developer documentation.
-- `IMPLEMENTATION_PLAN.md` records implementation decisions and should be updated when behavior changes.
+- `README.md` is the short project overview and development command reference.
 
 ## Date Formatting Rules
 
@@ -55,6 +56,8 @@ Use `Intl.DateTimeFormat("ru-RU", ...)`. Recent files should never display `0 м
 - If a pinned markdown file is renamed to a non-markdown file, remove the pin.
 - Pinned files are visually ordered at the top of their current parent File Explorer list via CSS `order`.
 - Preserve Obsidian's relative order among pinned files.
+- Prefer Obsidian's File Explorer internal sort hook when available: wrap `getSortedFolderItems`, then stably move pinned markdown items before folders and unpinned entries inside that returned parent list.
+- Keep CSS `order` fallback classes for already-rendered DOM rows and for Obsidian versions where the internal sort hook is unavailable.
 
 ## DOM Integration Notes
 
@@ -69,6 +72,17 @@ When changing selectors or File Explorer ordering classes, manually test in Obsi
 File Explorer may wrap `.tree-item.nav-file` and `.tree-item.nav-folder` nodes in classless containers. Treat a parent with direct `.tree-item` children as a sortable container even if it has no Obsidian class.
 
 The modified-time element must stay visually pinned to the right side of the row and must not break normal clicks or touch targets. Keep `pointer-events: none` for plugin-owned passive labels.
+
+MutationObserver callbacks in File Explorer and Bookmarks must only schedule debounced rerenders. Avoid direct heavy DOM scans in observer callbacks.
+
+For Bookmarks, prefer internal bookmark data when available, but keep DOM attribute/title fallback resolution because the public API is incomplete.
+
+## External Change Handling
+
+- Initial `mtime` values come from `app.vault.getMarkdownFiles()` and `TFile.stat.mtime`.
+- External scans compare cached values with `app.vault.adapter.stat(path)?.mtime`.
+- Full rerender is reserved for broad UI changes or large external scan batches; path-specific updates should rerender only affected rows.
+- `visibilitychange` and `layout-change` hooks exist to refresh after mobile/background pauses without lowering the 60-second polling interval.
 
 ## Commands
 
@@ -124,4 +138,4 @@ For DOM integration changes, add a note in the final response if manual Obsidian
 
 Update `DOCUMENTATION.md` when user-visible behavior changes.
 
-Update `IMPLEMENTATION_PLAN.md` when implementation scope or architecture changes.
+Update this file when implementation constraints, architecture, verification expectations, or code ownership notes change.
