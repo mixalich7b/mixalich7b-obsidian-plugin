@@ -90,6 +90,7 @@ export default class Mixalich7bPlugin extends Plugin {
 
       if (removedFromPins) {
         void this.savePluginData();
+        this.fileExplorer.requestPinnedSort();
       }
 
       this.scheduler.queueFull();
@@ -108,6 +109,7 @@ export default class Mixalich7bPlugin extends Plugin {
 
       if (changedPins) {
         void this.savePluginData();
+        this.fileExplorer.requestPinnedSort();
       }
 
       this.scheduler.queueFull();
@@ -165,6 +167,7 @@ export default class Mixalich7bPlugin extends Plugin {
         return true;
       },
     });
+
   }
 
   private registerContextMenus(): void {
@@ -219,6 +222,7 @@ export default class Mixalich7bPlugin extends Plugin {
     }
 
     await this.savePluginData();
+    this.fileExplorer.requestPinnedSort();
     this.scheduler.queueFull();
   }
 

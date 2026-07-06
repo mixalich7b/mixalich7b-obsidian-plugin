@@ -1,8 +1,10 @@
 import { App, setIcon, TFile } from "obsidian";
+import { prioritizePinnedMarkdownItems } from "./file-explorer-sort";
 
 const FILE_TITLE_SELECTOR = ".tree-item-self.nav-file-title[data-path], .nav-file-title[data-path]";
 const LIST_CONTAINER_SELECTOR = ".nav-files-container, .nav-folder-children, .tree-item-children";
 const TREE_ITEM_SELECTOR = ".tree-item.nav-file, .tree-item.nav-folder";
+const PINNED_SORT_PATCH = "__mixalich7bPinnedSortPatch";
 
 export interface FileExplorerControllerOptions {
   app: App;
@@ -11,29 +13,57 @@ export interface FileExplorerControllerOptions {
   onDomChanged(): void;
 }
 
+type UnknownFunction = (...args: unknown[]) => unknown;
+
+interface PinnedSortPatchState {
+  owner: object;
+  originalGetSortedFolderItems: UnknownFunction;
+  patchedGetSortedFolderItems: UnknownFunction;
+}
+
+interface PatchedFileExplorerView {
+  getSortedFolderItems?: UnknownFunction;
+  requestSort?: UnknownFunction;
+  sort?: UnknownFunction;
+  [PINNED_SORT_PATCH]?: PinnedSortPatchState;
+}
+
 export class FileExplorerController {
   private observer: MutationObserver | null = null;
   private delayedSortAnimationFrame: number | null = null;
   private delayedSortTimeouts: number[] = [];
+  private readonly pinnedSortPatchOwner = {};
+  private readonly patchedSortViews = new Set<PatchedFileExplorerView>();
 
   constructor(private readonly options: FileExplorerControllerOptions) {}
 
   start(): void {
+    this.installPinnedSortPatchesAndRequestSort();
     this.renderAll();
   }
 
   stop(): void {
+    this.restorePinnedSortPatches();
     this.cancelDelayedPinnedSort();
     this.disconnectObserver();
   }
 
   renderAll(): void {
+    this.installPinnedSortPatchesAndRequestSort();
     this.withPausedObserver(() => {
       for (const root of this.findRoots()) {
         this.renderRoot(root);
       }
     });
     this.scheduleDelayedPinnedSort();
+  }
+
+  requestPinnedSort(): void {
+    this.installPinnedSortPatchesAndRequestSort();
+
+    for (const view of this.findFileExplorerViews()) {
+      requestFileExplorerSort(view);
+    }
   }
 
   renderPaths(paths: Iterable<string>): void {
@@ -129,20 +159,7 @@ export class FileExplorerController {
   }
 
   private sortPinnedInRoot(root: HTMLElement): void {
-    const containers = new Set<HTMLElement>();
-
-    if (isListContainer(root)) {
-      containers.add(root);
-    }
-
-    for (const titleEl of findFileTitleElements(root)) {
-      const container = findSortableContainer(titleEl);
-      if (container) {
-        containers.add(container);
-      }
-    }
-
-    for (const container of containers) {
+    for (const container of collectSortableContainers([root])) {
       this.sortPinnedChildren(container);
     }
   }
@@ -188,11 +205,33 @@ export class FileExplorerController {
     return file ? this.options.isPinned(file.path) : false;
   }
 
+  private installPinnedSortPatchesAndRequestSort(): void {
+    for (const view of this.findFileExplorerViews()) {
+      const patchedView = patchFileExplorerPinnedSort(view, (path) => this.options.isPinned(path), this.pinnedSortPatchOwner);
+      if (patchedView) {
+        this.patchedSortViews.add(patchedView);
+        requestFileExplorerSort(patchedView);
+      }
+    }
+  }
+
+  private restorePinnedSortPatches(): void {
+    for (const view of this.patchedSortViews) {
+      restoreFileExplorerPinnedSort(view);
+    }
+
+    this.patchedSortViews.clear();
+  }
+
+  private findFileExplorerViews(): unknown[] {
+    return this.options.app.workspace.getLeavesOfType("file-explorer").map((leaf) => leaf.view);
+  }
+
   private findRoots(): HTMLElement[] {
     const roots = new Set<HTMLElement>();
 
-    for (const leaf of this.options.app.workspace.getLeavesOfType("file-explorer")) {
-      const containerEl = getViewContainer(leaf.view);
+    for (const view of this.findFileExplorerViews()) {
+      const containerEl = getViewContainer(view);
       const navContainer = containerEl?.querySelector<HTMLElement>(".nav-files-container");
       if (navContainer) {
         roots.add(navContainer);
@@ -281,8 +320,111 @@ export class FileExplorerController {
   }
 }
 
+function patchFileExplorerPinnedSort(
+  view: unknown,
+  isPinned: (path: string) => boolean,
+  owner: object,
+): PatchedFileExplorerView | null {
+  if (!isPatchableFileExplorerView(view)) {
+    return null;
+  }
+
+  const existingPatch = view[PINNED_SORT_PATCH];
+  if (existingPatch) {
+    if (existingPatch.owner === owner) {
+      return null;
+    }
+
+    restoreFileExplorerPinnedSort(view);
+  }
+
+  const originalGetSortedFolderItems = view.getSortedFolderItems;
+  if (typeof originalGetSortedFolderItems !== "function") {
+    return null;
+  }
+
+  const patchedGetSortedFolderItems: UnknownFunction = function patchedGetSortedFolderItems(this: unknown, ...args: unknown[]) {
+    const result = originalGetSortedFolderItems.apply(this, args);
+    if (!Array.isArray(result)) {
+      return result;
+    }
+
+    return prioritizePinnedMarkdownItems(result, isPinned);
+  };
+
+  view.getSortedFolderItems = patchedGetSortedFolderItems;
+  view[PINNED_SORT_PATCH] = {
+    owner,
+    originalGetSortedFolderItems,
+    patchedGetSortedFolderItems,
+  };
+
+  return view;
+}
+
+function restoreFileExplorerPinnedSort(view: PatchedFileExplorerView): void {
+  const patch = view[PINNED_SORT_PATCH];
+  if (!patch) {
+    return;
+  }
+
+  if (view.getSortedFolderItems === patch.patchedGetSortedFolderItems) {
+    view.getSortedFolderItems = patch.originalGetSortedFolderItems;
+  }
+
+  delete view[PINNED_SORT_PATCH];
+}
+
+function requestFileExplorerSort(view: unknown): void {
+  if (!isObjectLike(view)) {
+    return;
+  }
+
+  const requestSort = getUnknownProperty(view, "requestSort");
+  if (typeof requestSort === "function") {
+    try {
+      requestSort.call(view);
+      return;
+    } catch (error) {
+      console.warn("[mixalich7b-plugin] File Explorer requestSort failed", error);
+    }
+  }
+
+  const sort = getUnknownProperty(view, "sort");
+  if (typeof sort === "function") {
+    try {
+      sort.call(view);
+    } catch (error) {
+      console.warn("[mixalich7b-plugin] File Explorer sort failed", error);
+    }
+  }
+}
+
+function isPatchableFileExplorerView(view: unknown): view is PatchedFileExplorerView {
+  return isObjectLike(view) && typeof getUnknownProperty(view, "getSortedFolderItems") === "function";
+}
+
 function findFileTitleElements(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FILE_TITLE_SELECTOR));
+}
+
+function collectSortableContainers(roots: Iterable<HTMLElement>): HTMLElement[] {
+  const containers = new Set<HTMLElement>();
+
+  for (const root of roots) {
+    if (isListContainer(root)) {
+      containers.add(root);
+    }
+
+    for (const titleEl of findFileTitleElements(root)) {
+      const container = findSortableContainer(titleEl);
+      if (container) {
+        containers.add(container);
+      }
+    }
+  }
+
+  return Array.from(containers);
 }
 
 function findOwnFileTitle(item: HTMLElement): HTMLElement | null {
@@ -362,6 +504,18 @@ function ensureDirectChild(parent: HTMLElement, className: string, create: () =>
   const created = create();
   parent.appendChild(created);
   return created;
+}
+
+function getUnknownProperty(value: Record<string, unknown> | object, key: string): unknown {
+  try {
+    return (value as Record<string, unknown>)[key];
+  } catch (_error) {
+    return undefined;
+  }
+}
+
+function isObjectLike(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
 }
 
 function getViewContainer(view: unknown): HTMLElement | null {
